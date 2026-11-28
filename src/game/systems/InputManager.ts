@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { touch, latch } from '../../shared/touch';
+import { installHeldKeys, isHeld } from './heldKeys';
 
 /** Action-based input: keyboard (two layouts) + standard gamepad. Edge detection is computed once per frame. */
 export interface InputFrame {
@@ -57,13 +58,15 @@ export class InputManager {
     this.keys = {} as Record<Action, Phaser.Input.Keyboard.Key[]>;
     (Object.keys(KEYS) as Action[]).forEach((a) => {
       this.keys[a] = KEYS[a].map((k) => kb.addKey(k, true, false));
-      this.prev[a] = false;
     });
+    installHeldKeys();
+    // Keys already held when a room starts are not new presses (no surprise jump or dash on entry).
+    (Object.keys(KEYS) as Action[]).forEach((a) => (this.prev[a] = this.held(a)));
   }
 
   private held(a: Action): boolean {
     if (touch[a] || latch.has(a)) return true;
-    if (this.keys[a].some((k) => k.isDown)) return true;
+    if (this.keys[a].some((k) => k.isDown || isHeld(k.keyCode))) return true;
     const pad = this.scene.input.gamepad?.pad1;
     if (!pad) return false;
     if (PAD[a]?.some((i) => pad.buttons[i]?.pressed)) return true;
