@@ -15,9 +15,11 @@ export interface InputFrame {
   releasePressed: boolean;
   dashPressed: boolean;
   pausePressed: boolean;
+  powerPressed: boolean;
+  cyclePressed: boolean;
 }
 
-type Action = 'left' | 'right' | 'up' | 'down' | 'jump' | 'siphon' | 'release' | 'dash' | 'pause';
+type Action = 'left' | 'right' | 'up' | 'down' | 'jump' | 'siphon' | 'release' | 'dash' | 'pause' | 'power' | 'cycle';
 
 const KEYS: Record<Action, string[]> = {
   left: ['A', 'LEFT'],
@@ -29,6 +31,8 @@ const KEYS: Record<Action, string[]> = {
   release: ['F', 'L'],
   dash: ['SHIFT', 'K'],
   pause: ['ESC', 'P'],
+  power: ['Q', 'U'],
+  cycle: ['R', 'I'],
 };
 
 // Standard gamepad mapping
@@ -38,6 +42,8 @@ const PAD: Partial<Record<Action, number[]>> = {
   release: [3, 5],
   dash: [1, 4, 7],
   pause: [9],
+  power: [6],
+  cycle: [8],
   left: [14],
   right: [15],
   up: [12],
@@ -51,6 +57,7 @@ export class InputManager {
     left: false, right: false, up: false, down: false,
     jumpHeld: false, jumpPressed: false, jumpReleased: false,
     siphonPressed: false, releasePressed: false, dashPressed: false, pausePressed: false,
+    powerPressed: false, cyclePressed: false,
   };
 
   constructor(private scene: Phaser.Scene) {
@@ -96,6 +103,8 @@ export class InputManager {
       releasePressed: pressed('release'),
       dashPressed: pressed('dash'),
       pausePressed: pressed('pause'),
+      powerPressed: pressed('power'),
+      cyclePressed: pressed('cycle'),
     };
     this.prev = now;
     return this.frame;

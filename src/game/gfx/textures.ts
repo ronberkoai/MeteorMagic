@@ -1,13 +1,14 @@
 import Phaser from 'phaser';
+import { astralTextures } from './astralTextures';
 
 /**
  * All art is generated procedurally at boot (no external asset files yet).
  * Characters are drawn with simple shapes per animation frame onto a canvas spritesheet.
  */
 
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
+export function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -23,14 +24,14 @@ function addSheet(scene: Phaser.Scene, key: string, canvas: HTMLCanvasElement, f
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) tex.add(i++, 0, x * fw, y * fh, fw, fh);
 }
 
-function addSingle(scene: Phaser.Scene, key: string, w: number, h: number, draw: (ctx: Ctx) => void) {
+export function addSingle(scene: Phaser.Scene, key: string, w: number, h: number, draw: (ctx: Ctx) => void) {
   const [c, ctx] = makeCanvas(w, h);
   draw(ctx);
   if (scene.textures.exists(key)) scene.textures.remove(key);
   scene.textures.addCanvas(key, c);
 }
 
-function rr(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
+export function rr(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -40,7 +41,7 @@ function rr(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
   ctx.closePath();
 }
 
-function radial(ctx: Ctx, cx: number, cy: number, r: number, stops: [number, string][]) {
+export function radial(ctx: Ctx, cx: number, cy: number, r: number, stops: [number, string][]) {
   const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
   stops.forEach(([o, c]) => g.addColorStop(o, c));
   ctx.fillStyle = g;
@@ -697,6 +698,7 @@ export function generateTextures(scene: Phaser.Scene) {
   heroSheet(scene);
   banditSheets(scene);
   objects(scene);
+  astralTextures(scene);
 }
 
 export function registerAnimations(scene: Phaser.Scene) {

@@ -89,7 +89,7 @@ function Btn({ action, label, className, disabled }: { action: TouchAction; labe
   );
 }
 
-export function TouchControls({ dash }: { dash: boolean }) {
+export function TouchControls({ dash, astral, multi }: { dash: boolean; astral: boolean; multi: boolean }) {
   useEffect(() => clearTouch, []);
   return (
     <div className="touch-layer">
@@ -100,6 +100,8 @@ export function TouchControls({ dash }: { dash: boolean }) {
         <Btn action="release" label={T.touch.release} className="t-release" />
         <Btn action="dash" label={T.touch.dash} className="t-dash" disabled={!dash} />
         <Btn action="jump" label={T.touch.jump} className="t-jump" />
+        {astral && <Btn action="power" label={T.touch.power} className="t-power" />}
+        {multi && <Btn action="cycle" label="⟳" className="t-cycle" />}
       </div>
     </div>
   );

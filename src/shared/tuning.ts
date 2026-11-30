@@ -72,4 +72,23 @@ export const TUNING = {
     damage: 3,
   },
   brazierBurnMs: 14000,
+  /** Astral powers (late game). Press Q to use the selected power, R to switch. */
+  powers: {
+    moon: { durationMs: 9000, cooldownMs: 1200, gravityScale: 0.5, maxFall: 560 },
+    skylight: { durationMs: 8000, cooldownMs: 2500, beamHalfWidth: 70, beamTickMs: 500, beamOffsets: [-260, 0, 260] },
+    shadow: { durationMs: 22000, cooldownMs: 1500, boltEveryMs: 850, range: 320, boltSpeed: 460 },
+    titan: { durationMs: 9000, cooldownMs: 1500, scale: 1.6, bodyW: 32, bodyH: 62, contactDamage: 2 },
+  },
+  shade: {
+    hp: 2,
+    speed: 70,
+    litSpeed: 25,
+    detectRange: 330,
+  },
+  bossBolt: {
+    speed: 280,
+  },
+  quiz: {
+    wrongDamage: 1,
+  },
 } as const;

@@ -17,7 +17,7 @@ export function buildTerrainTexture(scene: Phaser.Scene, room: ParsedRoom): stri
   const r = rng(hashString(room.def.id));
   const solid = (x: number, y: number) => tileAt(room, x, y) === SOLID || (y >= room.height && tileAt(room, x, room.height - 1) === SOLID);
   const fantasy = room.def.mood === 'fantasy';
-  const temple = room.def.mood === 'temple';
+  const temple = room.def.mood === 'temple' || room.def.mood === 'forge';
 
   for (let ty = 0; ty < room.height; ty++) {
     for (let tx = 0; tx < room.width; tx++) {

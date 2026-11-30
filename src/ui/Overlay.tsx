@@ -3,7 +3,7 @@ import { TouchControls } from './TouchControls';
 import { isTouchDevice } from '../shared/touch';
 
 const IS_TOUCH = isTouchDevice();
-import { bus, ChargeState, EndStats, HudState } from '../shared/eventBus';
+import { bus, BossState, ChargeState, EndStats, HudState, PowersState } from '../shared/eventBus';
 import { Bi, T } from '../shared/i18n';
 import { formatTime } from '../logic/GameState';
 import { session } from '../game/session';
@@ -35,6 +35,8 @@ export function Overlay() {
   const [toasts, setToasts] = useState<{ id: number; title: Bi; body: Bi }[]>([]);
   const [end, setEnd] = useState<EndStats | null>(null);
   const [muted, setMuted] = useState(false);
+  const [powers, setPowers] = useState<PowersState>({ owned: [], selected: null, active: [], cooling: [] });
+  const [boss, setBoss] = useState<BossState | null>(null);
   const charge = useRef<ChargeState>({ type: null, endsAt: 0, totalMs: 10000 });
   const barRef = useRef<HTMLDivElement>(null);
   const orbRef = useRef<HTMLDivElement>(null);
@@ -51,6 +53,8 @@ export function Overlay() {
         setScreen('title');
       }),
       bus.on('hud:update', setHud),
+      bus.on('hud:powers', setPowers),
+      bus.on('hud:boss', setBoss),
       bus.on('hud:charge', (c) => (charge.current = c)),
       bus.on('hud:siphon', ({ cooldownMs }) => (siphonRef.current = { until: performance.now() + cooldownMs, total: cooldownMs })),
       bus.on('ui:sign', ({ text }) => setSign(text)),
@@ -123,7 +127,7 @@ export function Overlay() {
   return (
     <div className={IS_TOUCH ? 'overlay is-touch' : 'overlay'}>
       <div className="vignette" />
-      {IS_TOUCH && screen === 'playing' && <TouchControls dash={hud.dash} />}
+      {IS_TOUCH && screen === 'playing' && <TouchControls dash={hud.dash} astral={powers.owned.length > 0} multi={powers.owned.length > 1} />}
       {IS_TOUCH && (
         <div className="rotate-hint">
           <span className="rotate-icon">⟳</span>
@@ -206,6 +210,16 @@ export function Overlay() {
                 <B t={T.emberSiphon} inline />
               </span>
               <span className={`power ${hud.dash ? 'on' : ''}`}>{hud.dash ? <B t={T.kineticSurge} inline /> : '???'}</span>
+              {powers.owned.map((k) => (
+                <span
+                  key={k}
+                  className={`power astral ${k} ${k === powers.selected ? 'sel' : ''} ${powers.active.includes(k) ? 'active' : ''} ${
+                    powers.cooling.includes(k) ? 'cool' : ''
+                  }`}
+                >
+                  <B t={T.powerNames[k]} inline />
+                </span>
+              ))}
               {muted && (
                 <span className="power">
                   <B t={T.muted} inline />
@@ -213,6 +227,16 @@ export function Overlay() {
               )}
             </div>
           </div>
+          {boss && (
+            <div className="bossbar">
+              <div className="bossname">
+                <B t={boss.name} inline />
+              </div>
+              <div className="bosshp">
+                <div className="bfill" style={{ width: `${Math.max(0, boss.hp / boss.maxHp) * 100}%` }} />
+              </div>
+            </div>
+          )}
           {room && (
             <div key={room.key} className="roomname">
               <B t={room.name} />

@@ -193,6 +193,42 @@ function mid(mood: Mood, ctx: CanvasRenderingContext2D) {
         ctx.fillRect(X - 8, 60, 50, 16);
         ctx.fillStyle = 'rgba(255,200,120,0.08)';
         ctx.fillRect(X + 4, 76, 6, LH);
+      } else if (kind === 'islands') {
+        // floating rocks with hanging roots
+        const w = 50 + r() * 60;
+        const yy = y - 120 - r() * 160;
+        ctx.beginPath();
+        ctx.moveTo(X, yy);
+        ctx.lineTo(X + w, yy);
+        ctx.lineTo(X + w * 0.6, yy + 30 + r() * 20);
+        ctx.lineTo(X + w * 0.35, yy + 22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = p.far;
+        ctx.fillRect(X + 4, yy - 4, w - 8, 5);
+      } else if (kind === 'crystals') {
+        const h = 40 + r() * 90;
+        const w = 14 + r() * 16;
+        ctx.beginPath();
+        ctx.moveTo(X, y);
+        ctx.lineTo(X + w / 2, y - h);
+        ctx.lineTo(X + w, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(160,130,255,0.18)';
+        ctx.beginPath();
+        ctx.moveTo(X + w / 2, y - h);
+        ctx.lineTo(X + w * 0.7, y);
+        ctx.lineTo(X + w / 2, y);
+        ctx.closePath();
+        ctx.fill();
+      } else if (kind === 'chimneys') {
+        const w = 18 + r() * 20;
+        const h = 90 + r() * 150;
+        ctx.fillRect(X, y - h, w, h);
+        ctx.fillRect(X - 4, y - h, w + 8, 8);
+        ctx.fillStyle = 'rgba(255,110,40,0.35)';
+        ctx.fillRect(X + 3, y - h + 10, w - 6, 3);
       } else if (kind === 'tents') {
         const w = 60 + r() * 40;
         const h = 40 + r() * 20;

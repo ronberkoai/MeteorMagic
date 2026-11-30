@@ -18,7 +18,7 @@ export interface MoodPalette {
   ambientAlpha: number;
   stars: boolean;
   celestial: 'moon' | 'sun' | 'none' | 'meteor';
-  midKind: 'ruins' | 'trees' | 'mixed' | 'pillars' | 'tents';
+  midKind: 'ruins' | 'trees' | 'mixed' | 'pillars' | 'tents' | 'islands' | 'crystals' | 'chimneys';
   particles: 'embers' | 'fireflies' | 'dust' | 'ash';
   music: 'dark' | 'fantasy';
 }
@@ -58,6 +58,27 @@ export const PALETTES: Record<Mood, MoodPalette> = {
     rock: '#2a2620', rockDark: '#1a1813', rockLight: '#3b352c',
     top: '#4a4234', topLight: '#665a44', plank: '#4b3422',
     ambient: 0x02030c, ambientAlpha: 0.7, stars: true, celestial: 'moon', midKind: 'tents', particles: 'embers', music: 'dark',
+  },
+  sky: {
+    skyTop: '#2b3f9e', skyBottom: '#f4c9e8', horizonGlow: '#fff0d0',
+    far: '#a9b4e8', mid: '#7f86c8', near: '#5a5f9e',
+    rock: '#6a6290', rockDark: '#4a4470', rockLight: '#8f88b8',
+    top: '#d8e4ff', topLight: '#ffffff', plank: '#8a7aa8',
+    ambient: 0x101030, ambientAlpha: 0.0, stars: true, celestial: 'moon', midKind: 'islands', particles: 'dust', music: 'fantasy',
+  },
+  cave: {
+    skyTop: '#07050f', skyBottom: '#1c1036', horizonGlow: '#7a5cff',
+    far: '#1a1230', mid: '#120c24', near: '#0a0716',
+    rock: '#2e2644', rockDark: '#1c1730', rockLight: '#463a66',
+    top: '#5a4c8a', topLight: '#8f7cd8', plank: '#4a3a5a',
+    ambient: 0x04030c, ambientAlpha: 0.72, stars: false, celestial: 'none', midKind: 'crystals', particles: 'dust', music: 'dark',
+  },
+  forge: {
+    skyTop: '#140606', skyBottom: '#4a1a0c', horizonGlow: '#ff6a1f',
+    far: '#2a1410', mid: '#1c0e0a', near: '#100806',
+    rock: '#3a2e2a', rockDark: '#241c1a', rockLight: '#54443e',
+    top: '#6a5a50', topLight: '#9a8070', plank: '#5a3a26',
+    ambient: 0x0c0402, ambientAlpha: 0.55, stars: false, celestial: 'none', midKind: 'chimneys', particles: 'embers', music: 'dark',
   },
 };
 

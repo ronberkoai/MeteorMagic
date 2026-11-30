@@ -8,11 +8,22 @@ export interface Checkpoint {
   y: number;
 }
 
+export interface Powers {
+  siphon: boolean;
+  dash: boolean;
+  moon: boolean;
+  skylight: boolean;
+  shadow: boolean;
+  titan: boolean;
+}
+
+export const NO_POWERS: Powers = { siphon: true, dash: false, moon: false, skylight: false, shadow: false, titan: false };
+
 export interface SaveData {
   version: number;
   checkpoint: Checkpoint;
   maxHealth: number;
-  powers: { siphon: boolean; dash: boolean };
+  powers: Powers;
   flags: string[];
   deaths: number;
   playMs: number;
@@ -23,7 +34,7 @@ export class GameState {
   checkpoint: Checkpoint;
   maxHealth: number;
   health: number;
-  powers: { siphon: boolean; dash: boolean };
+  powers: Powers;
   flags: Set<string>;
   deaths: number;
   playMs: number;
@@ -45,7 +56,7 @@ export class GameState {
       version: SAVE_VERSION,
       checkpoint: { room: startRoom, x, y },
       maxHealth,
-      powers: { siphon: true, dash: false },
+      powers: { ...NO_POWERS },
       flags: [],
       deaths: 0,
       playMs: 0,
@@ -85,7 +96,14 @@ export class GameState {
         version: SAVE_VERSION,
         checkpoint: raw.checkpoint,
         maxHealth: raw.maxHealth ?? 5,
-        powers: { siphon: true, dash: !!raw.powers?.dash },
+        powers: {
+          siphon: true,
+          dash: !!raw.powers?.dash,
+          moon: !!raw.powers?.moon,
+          skylight: !!raw.powers?.skylight,
+          shadow: !!raw.powers?.shadow,
+          titan: !!raw.powers?.titan,
+        },
         flags: Array.isArray(raw.flags) ? raw.flags : [],
         deaths: raw.deaths ?? 0,
         playMs: raw.playMs ?? 0,
