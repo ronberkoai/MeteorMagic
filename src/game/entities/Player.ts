@@ -113,6 +113,10 @@ export class Player {
   dropThroughUntil = 0;
   dashEnabled = false;
   frozen = false;
+  /** Moon Drift: multiplies all gravity on the hero. */
+  gravityScale = 1;
+  /** Titan Form: visual scale (1 = normal). */
+  private sizeScale = 1;
   onJump?: () => void;
   onLand?: (impact: number) => void;
   onDash?: () => void;
@@ -148,6 +152,35 @@ export class Player {
   }
   get isInvulnerable() {
     return this.invuln > 0 || this.dashMs > 0;
+  }
+  get isTitan() {
+    return this.sizeScale > 1;
+  }
+
+  /**
+   * Titan Form: grow or shrink, keeping the feet where they are. Growing needs open space above;
+   * returns false (and stays small) when something solid is in the way.
+   */
+  setTitan(on: boolean): boolean {
+    const T = TUNING.powers.titan;
+    const b = this.arcade;
+    const w = on ? T.bodyW : P.bodyW;
+    const h = on ? T.bodyH : P.bodyH;
+    const bottom = b.bottom;
+    if (on) {
+      const hits = this.scene.physics.overlapRect(this.x - w / 2 + 1, bottom - h, w - 2, h - 2, false, true) as Phaser.Physics.Arcade.StaticBody[];
+      if (hits.some((bd) => bd.enable && (bd.gameObject as Phaser.GameObjects.GameObject | undefined)?.getData?.('solid') === true)) return false;
+    }
+    const vx = b.velocity.x;
+    const vy = b.velocity.y;
+    b.setSize(w, h);
+    const y = bottom - h / 2;
+    this.body.setPosition(this.x, y);
+    b.reset(this.x, y);
+    b.setVelocity(vx, vy);
+    this.sizeScale = on ? T.scale : 1;
+    this.squash(1.15, 0.9);
+    return true;
   }
 
   setPose(p: 'siphon' | 'release' | 'hurt', ms: number) {
@@ -281,8 +314,14 @@ export class Player {
         maxFall = P.maxFallFast;
       }
     }
-    b.setGravityY(extra * G);
-    b.setMaxVelocityY(maxFall);
+    if (this.gravityScale !== 1) {
+      // Moon Drift scales the whole arc: total gravity = G * (1 + extra) * scale
+      b.setGravityY(G * ((1 + extra) * this.gravityScale - 1));
+      b.setMaxVelocityY(Math.min(maxFall, TUNING.powers.moon.maxFall));
+    } else {
+      b.setGravityY(extra * G);
+      b.setMaxVelocityY(maxFall);
+    }
   }
 
   /** Nudge around ceiling corners when the head only clips an edge (avoids frustrating bonks). */
@@ -311,14 +350,15 @@ export class Player {
   }
 
   private squash(sx: number, sy: number) {
+    const k = this.sizeScale;
     this.scene.tweens.killTweensOf(this.sprite);
-    this.sprite.setScale(sx, sy);
-    this.scene.tweens.add({ targets: this.sprite, scaleX: 1, scaleY: 1, duration: 180, ease: 'Back.out' });
+    this.sprite.setScale(sx * k, sy * k);
+    this.scene.tweens.add({ targets: this.sprite, scaleX: k, scaleY: k, duration: 180, ease: 'Back.out' });
   }
 
   private updateVisual(grounded: boolean, time: number, dt: number) {
     const b = this.arcade;
-    const footY = this.body.y + P.bodyH / 2 + 1;
+    const footY = this.body.y + b.height / 2 + 1;
     // origin at the feet so squash and lean pivot naturally
     this.sprite.setOrigin(0.5, 1);
     this.sprite.setPosition(this.body.x, footY);
@@ -342,7 +382,7 @@ export class Player {
     const alpha = this.invuln > 0 && this.dashMs <= 0 ? (Math.floor(time / 70) % 2 ? 0.35 : 1) : 1;
     this.sprite.setAlpha(alpha);
     // scarf anchored at the neck, behind the head
-    const neckX = this.body.x - this.facing * 4 + Math.sin(this.lean) * 26;
+    const neckX = this.body.x - this.facing * 4 * this.sizeScale + Math.sin(this.lean) * 26 * this.sizeScale;
     const neckY = footY - 33 * this.sprite.scaleY;
     this.scarf.update(neckX, neckY, this.facing, b.velocity.x, time, dt);
     this.scarf.setAlpha(alpha);

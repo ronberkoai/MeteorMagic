@@ -38,3 +38,21 @@ describe('BrazierPuzzle', () => {
     expect(new BrazierPuzzle(2, 1000, true).solved).toBe(true);
   });
 });
+
+describe('BrazierPuzzle with an order', () => {
+  it('solves only in the given order; a wrong brazier puts all of them out', () => {
+    const p = new BrazierPuzzle(3, null, false, [2, 0, 1]);
+    expect(p.lightResult(2, 0)).toBe('lit');
+    expect(p.lightResult(1, 10)).toBe('wrong');
+    expect(p.litCount).toBe(0);
+    expect(p.lightResult(2, 20)).toBe('lit');
+    expect(p.lightResult(0, 30)).toBe('lit');
+    expect(p.lightResult(1, 40)).toBe('solved');
+    expect(p.solved).toBe(true);
+  });
+
+  it('rejects an order that is not a permutation', () => {
+    expect(() => new BrazierPuzzle(3, null, false, [0, 0, 1])).toThrow();
+    expect(() => new BrazierPuzzle(2, null, false, [0, 1, 2])).toThrow();
+  });
+});

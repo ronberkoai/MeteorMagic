@@ -1,3 +1,4 @@
+import { AstralPowers, POWER_ORDER } from '../logic/AstralPowers';
 import { EnergySystem } from '../logic/EnergySystem';
 import { GameState, SAVE_KEY } from '../logic/GameState';
 import { ParsedRoom, parseRoom } from '../logic/roomParser';
@@ -19,11 +20,22 @@ function startPos() {
 export const session = {
   state: GameState.fresh(START_ROOM, startPos().x, startPos().y, TUNING.player.maxHealth),
   energy: new EnergySystem({ ...TUNING.energy, slots: 1 }),
+  /** Astral power timers (Moon Drift, Skylight, Shadow Twin, Titan Form); they carry over between rooms. */
+  astral: new AstralPowers(TUNING.powers),
+
+  /** Rebuild the power timers from the saved powers. */
+  syncAstral() {
+    this.astral = new AstralPowers(
+      TUNING.powers,
+      POWER_ORDER.filter((p) => this.state.powers[p]),
+    );
+  },
 
   newGame() {
     const p = startPos();
     this.state = GameState.fresh(START_ROOM, p.x, p.y, TUNING.player.maxHealth);
     this.energy.clear();
+    this.syncAstral();
     try {
       localStorage.removeItem(SAVE_KEY);
     } catch {
@@ -42,6 +54,7 @@ export const session = {
     if (!s || !rooms.some((r) => r.def.id === s.checkpoint.room)) return false;
     this.state = s;
     this.energy.clear();
+    this.syncAstral();
     return true;
   },
 

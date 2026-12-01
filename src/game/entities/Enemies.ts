@@ -98,6 +98,11 @@ export abstract class Enemy extends Phaser.Physics.Arcade.Sprite {
     return !this.dead;
   }
 
+  /** Can it be damaged right now? (Shades only in Skylight.) */
+  get vulnerable(): boolean {
+    return !this.dead;
+  }
+
   preUpdate(t: number, dt: number) {
     super.preUpdate(t, dt);
     this.alert.setPosition(this.x, this.y - this.height / 2 - 14);
@@ -283,5 +288,55 @@ export class Brute extends Enemy {
       this.stateMs = 250;
       this.anims.play('brute-hurt');
     }
+  }
+}
+
+const SH = TUNING.shade;
+
+/**
+ * Shade: a floating wisp of darkness that drifts through walls toward the hero.
+ * Only starlight (Skylight beams) makes it solid enough to be hurt; the scene sets `lit` each frame.
+ */
+export class Shade extends Enemy {
+  lit = false;
+  private t = Math.random() * 10;
+
+  constructor(scene: Phaser.Scene, x: number, y: number, host: EnemyHost) {
+    super(scene, x, y, 'shade', SH.hp, host);
+    this.arcade.setAllowGravity(false);
+    this.arcade.setSize(26, 36).setOffset(7, 8);
+    this.setAlpha(0.6);
+    this.setBlendMode(Phaser.BlendModes.NORMAL);
+  }
+
+  get vulnerable() {
+    return !this.dead && this.lit;
+  }
+
+  think(dt: number) {
+    if (this.dead) return;
+    this.tickFlash(dt);
+    this.t += dt / 1000;
+    const p = this.host.playerPos();
+    const dx = p.x - this.x;
+    const dy = p.y - 8 - this.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const speed = this.lit ? SH.litSpeed : SH.speed;
+    if (d < SH.detectRange) this.arcade.setVelocity((dx / d) * speed, (dy / d) * speed + Math.sin(this.t * 3) * 20);
+    else this.arcade.setVelocity(Math.sin(this.t) * 20, Math.cos(this.t * 1.3) * 14);
+    this.dir = dx > 0 ? 1 : -1;
+    this.setFlipX(this.dir < 0);
+    this.setAlpha(this.lit ? 1 : 0.55 + Math.sin(this.t * 4) * 0.1);
+    if (this.flashMs <= 0) {
+      if (this.lit) this.setTint(0xe8d8ff);
+      else this.clearTint();
+    }
+  }
+
+  damage(amount: number, fromX: number): boolean {
+    if (!this.lit) return false;
+    const killed = super.damage(amount, fromX);
+    this.arcade.setVelocity(this.arcade.velocity.x * 0.5, this.arcade.velocity.y * 0.5);
+    return killed;
   }
 }

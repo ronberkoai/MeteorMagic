@@ -1,4 +1,5 @@
 import type { Bi } from './i18n';
+import type { PowerKind } from '../logic/roomParser';
 
 /** Narrow, typed bridge between Phaser (game) and React (UI). Only discrete events cross it. */
 export interface HudState {
@@ -14,6 +15,19 @@ export interface ChargeState {
   totalMs: number;
 }
 
+export interface PowersState {
+  owned: PowerKind[];
+  selected: PowerKind | null;
+  active: PowerKind[];
+  cooling: PowerKind[];
+}
+
+export interface BossState {
+  name: Bi;
+  hp: number;
+  maxHp: number;
+}
+
 export interface EndStats {
   timeMs: number;
   deaths: number;
@@ -25,6 +39,8 @@ export interface Events {
   'hud:update': HudState;
   'hud:charge': ChargeState;
   'hud:siphon': { cooldownMs: number };
+  'hud:powers': PowersState;
+  'hud:boss': BossState | null;
   'ui:toast': { title: Bi; body: Bi };
   'ui:sign': { text: Bi | null };
   'ui:room': { name: Bi };

@@ -5,11 +5,13 @@
  */
 import type { Bi } from '../shared/i18n';
 
-export type Mood = 'dark' | 'dusk' | 'fantasy' | 'temple' | 'night';
+export type Mood = 'dark' | 'dusk' | 'fantasy' | 'temple' | 'night' | 'sky' | 'cave' | 'forge';
 
 export const SOLID = 1;
 export const ONEWAY = 2;
 export const SPIKES = 3;
+/** Star-glass platform: solid from above only while Skylight shines, invisible otherwise. */
+export const PHANTOM = 4;
 
 export type EntityKind =
   | 'spawn'
@@ -25,7 +27,38 @@ export type EntityKind =
   | 'kineticShard'
   | 'healthShard'
   | 'sign'
-  | 'gate';
+  | 'gate'
+  | 'boss'
+  | 'moonShard'
+  | 'skylightShard'
+  | 'shadowShard'
+  | 'titanShard'
+  | 'iron'
+  | 'rune'
+  | 'plate'
+  | 'portal'
+  | 'shade';
+
+export type BossKind = 'warlord' | 'wyrm' | 'colossus' | 'machine';
+export type PowerKind = 'moon' | 'skylight' | 'shadow' | 'titan';
+
+/** Kinds that grant a power when collected. */
+export const POWER_SHARDS: Partial<Record<EntityKind, PowerKind>> = {
+  moonShard: 'moon',
+  skylightShard: 'skylight',
+  shadowShard: 'shadow',
+  titanShard: 'titan',
+};
+
+/** A riddle answered by hitting one of the room's answer runes ('Q', numbered left to right, top to bottom). */
+export interface QuizDef {
+  question: Bi;
+  answers: Bi[];
+  correct: number;
+}
+
+/** A portal ('G') either starts a perspective level or links straight to a spot in another room. */
+export type PortalDef = { tunnel: string } | { room: string; tx: number; ty: number };
 
 export interface RoomDef {
   id: string;
@@ -38,6 +71,16 @@ export interface RoomDef {
   signs?: Bi[];
   /** Burn time for this room's brazier puzzle; omitted = default. */
   brazierBurnMs?: number;
+  /** Braziers must be lit in this order (indices in row-major order); a wrong one puts them all out. */
+  brazierOrder?: number[];
+  /** Riddle for the answer runes; solving it opens the room's doors. */
+  quiz?: QuizDef;
+  /** Boss fought in this room ('W'). Beating it opens the gates and is remembered. */
+  boss?: BossKind;
+  /** Where the room's portal ('G') leads. */
+  portal?: PortalDef;
+  /** Beating this room's boss ends the game. */
+  finale?: boolean;
 }
 
 export interface RoomEntity {
@@ -55,12 +98,12 @@ export interface ParsedRoom {
   def: RoomDef;
   width: number;
   height: number;
-  /** Row-major tile grid: 0 empty, SOLID, ONEWAY, SPIKES. */
+  /** Row-major tile grid: 0 empty, SOLID, ONEWAY, SPIKES, PHANTOM. */
   grid: number[];
   entities: RoomEntity[];
 }
 
-const LEGEND: Record<string, EntityKind | 'solid' | 'oneway' | 'spikes' | 'empty'> = {
+const LEGEND: Record<string, EntityKind | 'solid' | 'oneway' | 'spikes' | 'phantom' | 'empty'> = {
   '.': 'empty',
   ' ': 'empty',
   '#': 'solid',
@@ -80,6 +123,17 @@ const LEGEND: Record<string, EntityKind | 'solid' | 'oneway' | 'spikes' | 'empty
   H: 'healthShard',
   S: 'sign',
   E: 'gate',
+  '~': 'phantom',
+  W: 'boss',
+  M: 'moonShard',
+  L: 'skylightShard',
+  N: 'shadowShard',
+  T: 'titanShard',
+  Y: 'iron',
+  Q: 'rune',
+  p: 'plate',
+  G: 'portal',
+  h: 'shade',
 };
 
 export function parseRoom(def: RoomDef): ParsedRoom {
@@ -103,6 +157,7 @@ export function parseRoom(def: RoomDef): ParsedRoom {
       if (kind === 'solid') grid[ty * width + tx] = SOLID;
       else if (kind === 'oneway') grid[ty * width + tx] = ONEWAY;
       else if (kind === 'spikes') grid[ty * width + tx] = SPIKES;
+      else if (kind === 'phantom') grid[ty * width + tx] = PHANTOM;
       else {
         const index = counters[kind] ?? 0;
         counters[kind] = index + 1;

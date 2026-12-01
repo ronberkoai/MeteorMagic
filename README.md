@@ -15,7 +15,8 @@ Stack: Vite + React + TypeScript + Phaser 3.90. All art and audio are generated 
 ```bash
 npm install
 npm run dev          # local dev server
-npm test             # unit tests (energy, puzzles, world data, saves)
+npm test             # unit tests + a solver that plays the whole game headlessly
+npx vite-node scripts/smoke.ts   # browser smoke test of every room, boss and tunnel (needs `npx vite preview --port 4173`)
 npm run build        # production build -> dist/
 npm run build:single # one self-contained HTML file -> dist-single/
 ```
@@ -28,3 +29,4 @@ Code map: `src/logic` (pure, tested game rules and room data), `src/game` (Phase
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md): phased roadmap with milestones and definitions of done.
 - [Decisions log](docs/DECISIONS.md): open questions and the defaults chosen.
 - [Playtesting guide](docs/PLAYTESTING.md)
+- [Levels](docs/LEVELS.md): room legend, the 27 rooms and 2 tunnels, and how solvability is tested.

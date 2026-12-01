@@ -4,6 +4,7 @@ import { BootScene } from './scenes/BootScene';
 import { GameScene, GameSceneData } from './scenes/GameScene';
 import { TitleScene } from './scenes/TitleScene';
 import { IntroScene } from './scenes/IntroScene';
+import { TunnelScene } from './scenes/TunnelScene';
 import { bus } from '../shared/eventBus';
 import { session } from './session';
 import { audio } from './systems/Audio';
@@ -19,7 +20,7 @@ export function createGame(parent: HTMLElement): Phaser.Game {
     input: { gamepad: true },
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     render: { antialias: true, roundPixels: true },
-    scene: [BootScene, TitleScene, IntroScene, GameScene],
+    scene: [BootScene, TitleScene, IntroScene, GameScene, TunnelScene],
   });
 
   const offs = [
@@ -31,15 +32,18 @@ export function createGame(parent: HTMLElement): Phaser.Game {
       game.scene.stop('Title');
       game.scene.stop('Game');
       game.scene.stop('Intro');
+      game.scene.stop('Tunnel');
       game.scene.start(intro ? 'Intro' : 'Game', data);
     }),
     bus.on('cmd:resume', () => {
       if (game.scene.isPaused('Game')) game.scene.resume('Game');
+      if (game.scene.isPaused('Tunnel')) game.scene.resume('Tunnel');
       bus.emit('ui:paused', { paused: false });
     }),
     bus.on('cmd:quitToTitle', () => {
       game.scene.stop('Game');
       game.scene.stop('Intro');
+      game.scene.stop('Tunnel');
       game.scene.start('Title');
       bus.emit('ui:paused', { paused: false });
       audio.stopMusic();

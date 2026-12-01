@@ -1,11 +1,14 @@
 import Phaser from 'phaser';
 import { BrazierPuzzle } from '../../logic/BrazierPuzzle';
-import { findRoomAt, mergedRuns, ONEWAY, ParsedRoom, RoomEntity, SOLID, SPIKES, tileAt } from '../../logic/roomParser';
+import { findRoomAt, mergedRuns, ONEWAY, ParsedRoom, PHANTOM, POWER_SHARDS, PowerKind, RoomEntity, SOLID, SPIKES, tileAt } from '../../logic/roomParser';
+import { TUNNELS } from '../../logic/tunnels';
 import { bus } from '../../shared/eventBus';
 import { Bi, T } from '../../shared/i18n';
 import { TILE, TUNING, VIEW_H, VIEW_W } from '../../shared/tuning';
-import { Archer, Brute, Enemy, EnemyHost } from '../entities/Enemies';
+import { Boss, BossHost, createBoss, Machine } from '../entities/Bosses';
+import { Archer, Brute, Enemy, Shade } from '../entities/Enemies';
 import { Player } from '../entities/Player';
+import { ShadowTwin } from '../entities/ShadowTwin';
 import { Parallax } from '../gfx/backgrounds';
 import { PALETTES } from '../gfx/palette';
 import { buildTerrainTexture } from '../gfx/terrain';
@@ -46,9 +49,34 @@ interface Brazier {
 
 type Tile = Phaser.Physics.Arcade.Image & { ent?: RoomEntity };
 
-const E = TUNING.energy;
+interface Rune {
+  index: number;
+  img: Phaser.GameObjects.Image;
+  zone: Phaser.GameObjects.Zone;
+  labels: Phaser.GameObjects.Text[];
+}
 
-export class GameScene extends Phaser.Scene implements EnemyHost {
+interface Plate {
+  ent: RoomEntity;
+  img: Phaser.GameObjects.Image;
+  x: number;
+  top: number;
+  pressed: boolean;
+}
+
+interface Beam {
+  x: number;
+  offset: number;
+  img: Phaser.GameObjects.Image;
+  lights: LightSource[];
+}
+
+const E = TUNING.energy;
+const PW = TUNING.powers;
+const SHARD_TEXTURE: Record<PowerKind, string> = { moon: 'shard_moon', skylight: 'shard_sky', shadow: 'shard_shadow', titan: 'shard_titan' };
+const SHARD_COLOR: Record<PowerKind, number> = { moon: 0xcfd6ff, skylight: 0xffe9a0, shadow: 0xa98cff, titan: 0xff9a4a };
+
+export class GameScene extends Phaser.Scene implements BossHost {
   room!: ParsedRoom;
   private data0!: GameSceneData;
   private player!: Player;
@@ -71,6 +99,24 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
   private fireballs!: Phaser.Physics.Arcade.Group;
   private arrows!: Phaser.Physics.Arcade.Group;
   private brazierZones!: Phaser.Physics.Arcade.StaticGroup;
+  private phantoms!: Phaser.Physics.Arcade.StaticGroup;
+  private irons!: Phaser.Physics.Arcade.StaticGroup;
+  private runeZones!: Phaser.Physics.Arcade.StaticGroup;
+  private portals!: Phaser.Physics.Arcade.StaticGroup;
+  private bolts!: Phaser.Physics.Arcade.Group;
+  private phantomImgs: Phaser.GameObjects.Image[] = [];
+  private runes: Rune[] = [];
+  private plates: Plate[] = [];
+  private beams: Beam[] = [];
+  private twin: ShadowTwin | null = null;
+  private boss: Boss | null = null;
+  private bossBeaten = false;
+  private moonMotes: Phaser.GameObjects.Particles.ParticleEmitter | null = null;
+  private portalArmed = false;
+  private quizCooldownUntil = 0;
+  private titanHitAt = 0;
+  private roomDark = false;
+  private powersEmitAt = 0;
 
   private blocked = new Set<string>();
   private fireSources: FireSource[] = [];
@@ -111,6 +157,19 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     this.tufts = [];
     this.fog = null;
     this.rays = [];
+    this.phantomImgs = [];
+    this.runes = [];
+    this.plates = [];
+    this.beams = [];
+    this.twin = null;
+    this.boss = null;
+    this.bossBeaten = false;
+    this.moonMotes = null;
+    this.portalArmed = false;
+    this.quizCooldownUntil = 0;
+    this.titanHitAt = 0;
+    this.roomDark = false;
+    this.powersEmitAt = 0;
   }
 
   // ------------------------------------------------------------------ build
@@ -138,6 +197,11 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     this.barrels = this.physics.add.staticGroup();
     this.pickups = this.physics.add.staticGroup();
     this.brazierZones = this.physics.add.staticGroup();
+    this.phantoms = this.physics.add.staticGroup();
+    this.irons = this.physics.add.staticGroup();
+    this.runeZones = this.physics.add.staticGroup();
+    this.portals = this.physics.add.staticGroup();
+    this.bolts = this.physics.add.group({ allowGravity: false });
     this.enemies = this.physics.add.group({ runChildUpdate: false });
     this.fireballs = this.physics.add.group({ allowGravity: false });
     this.arrows = this.physics.add.group({ allowGravity: false });
@@ -151,16 +215,28 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
       b.checkCollision.right = false;
     }
     for (const run of mergedRuns(room, SPIKES)) this.addZone(this.spikes, run.tx, run.ty, run.w, 0.5, 0.5);
+    // star-glass: solid from above only while Skylight shines
+    for (const run of mergedRuns(room, PHANTOM)) {
+      const z = this.addZone(this.phantoms, run.tx, run.ty, run.w, 0.3, 0);
+      const b = z.body as Phaser.Physics.Arcade.StaticBody;
+      b.checkCollision.down = false;
+      b.checkCollision.left = false;
+      b.checkCollision.right = false;
+      for (let i = 0; i < run.w; i++) {
+        this.phantomImgs.push(this.add.image((run.tx + i) * TILE + TILE / 2, run.ty * TILE + 6, 'phantom').setDepth(4).setAlpha(0.12));
+      }
+    }
 
     // entities
     for (const ent of room.entities) this.spawnEntity(ent);
     const brazierCount = this.braziers.length;
     if (brazierCount > 0) {
       const solved = st.has(`${room.def.id}:solved`);
-      this.puzzle = new BrazierPuzzle(brazierCount, room.def.brazierBurnMs ?? TUNING.brazierBurnMs, solved);
+      this.puzzle = new BrazierPuzzle(brazierCount, room.def.brazierBurnMs ?? TUNING.brazierBurnMs, solved, room.def.brazierOrder ?? null);
       if (solved) this.braziers.forEach((b) => this.setBrazierLit(b, true, true));
     }
     this.hadEnemies = this.enemies.getLength() > 0;
+    this.bossBeaten = st.has(`${room.def.id}:boss`);
 
     // player
     const d = this.data0;
@@ -196,8 +272,20 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
       emitting: false,
     }).setDepth(52);
 
+    // a boss (after the player exists, so it can aim)
+    const bossEnt = room.entities.find((e) => e.kind === 'boss');
+    if (room.def.boss && bossEnt && !this.bossBeaten) {
+      this.boss = createBoss(room.def.boss, this, this, bossEnt.tx * TILE + TILE / 2, bossEnt.ty * TILE + TILE / 2);
+      bus.emit('hud:boss', { name: this.boss.brain.spec.name, hp: this.boss.brain.hp, maxHp: this.boss.brain.maxHp });
+    } else bus.emit('hud:boss', null);
+    this.events.once('shutdown', () => bus.emit('hud:boss', null));
+
     this.inputMgr = new InputManager(this);
     this.setupColliders();
+    this.portalArmed = !this.physics.overlap(this.player.body, this.portals);
+    // powers still running from the previous room carry over
+    for (const pk of session.astral.owned) if (session.astral.isActive(pk)) this.applyPower(pk, true);
+    this.emitPowers();
     this.setupAmbient();
     this.setupAtmosphere();
 
@@ -274,7 +362,57 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
         if (!st.has(ent.uid)) this.tileImage(this.cracked, ent, 'cracked');
         break;
       case 'gate':
-        this.tileImage(this.gates, ent, 'gate');
+        if (!st.has(`${this.room.def.id}:gate`)) this.tileImage(this.gates, ent, 'gate');
+        break;
+      case 'iron':
+        if (!st.has(ent.uid)) this.tileImage(this.irons, ent, 'iron');
+        break;
+      case 'shade': {
+        const sh = new Shade(this, cx, by - 24, this);
+        this.enemies.add(sh);
+        sh.arcade.setAllowGravity(false);
+        break;
+      }
+      case 'rune': {
+        const solved = st.has(`${this.room.def.id}:solved`);
+        const quiz = this.room.def.quiz;
+        const isRight = quiz?.correct === ent.index;
+        const img = this.add.image(cx, by - 24, solved && isRight ? 'rune_on' : 'rune').setDepth(5);
+        const zone = this.add.zone(cx, by - 24, TILE, 48);
+        this.physics.add.existing(zone, true);
+        this.runeZones.add(zone);
+        zone.setData('index', ent.index);
+        const ans = quiz?.answers[ent.index];
+        const labels: Phaser.GameObjects.Text[] = [];
+        if (ans) {
+          const style = { fontFamily: 'Rubik, Arial, sans-serif', fontSize: '14px', color: '#ffe9b0', stroke: '#1a1020', strokeThickness: 4, align: 'center' };
+          labels.push(this.add.text(cx, by - 74, ans.en, style).setOrigin(0.5, 1).setDepth(53));
+          if (ans.he !== ans.en) labels.push(this.add.text(cx, by - 56, ans.he, { ...style, rtl: true }).setOrigin(0.5, 1).setDepth(53));
+        }
+        this.darkness.add({ x: cx, y: by - 26, radius: 70, color: 0x9a8cff, glowAlpha: 0.18 });
+        this.runes.push({ index: ent.index, img, zone, labels });
+        break;
+      }
+      case 'plate': {
+        const img = this.add.image(cx, by - 7, 'plate').setDepth(5);
+        this.plates.push({ ent, img, x: cx, top: by, pressed: false });
+        if (st.has(`${this.room.def.id}:solved`)) img.setTexture('plate_on');
+        break;
+      }
+      case 'portal': {
+        const img = this.add.image(cx, by - 40, 'portal').setDepth(5).setBlendMode(Phaser.BlendModes.ADD);
+        this.tweens.add({ targets: img, scaleX: 0.85, yoyo: true, repeat: -1, duration: 900, ease: 'Sine.inOut' });
+        const zone = this.add.zone(cx, by - 36, 40, 64);
+        this.physics.add.existing(zone, true);
+        this.portals.add(zone);
+        this.darkness.add({ x: cx, y: by - 40, radius: 150, color: 0x9b8cff, glowAlpha: 0.4, flicker: 0.05 });
+        this.add.particles(cx, by - 40, 'dot', {
+          lifespan: 900, speed: { min: 10, max: 40 }, scale: { start: 0.4, end: 0 }, tint: [0xc8bcff, 0x8f7dff, 0xffffff], blendMode: 'ADD', frequency: 60,
+          emitZone: { type: 'edge', source: new Phaser.Geom.Ellipse(0, 0, 44, 80), quantity: 24 },
+        }).setDepth(52);
+        break;
+      }
+      case 'boss':
         break;
       case 'brazier': {
         const sprite = this.add.image(cx, by - 16, 'brazier_off').setDepth(5);
@@ -316,16 +454,22 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
         b.setData('fuse', false);
         break;
       }
+      case 'moonShard':
+      case 'skylightShard':
+      case 'shadowShard':
+      case 'titanShard':
       case 'kineticShard':
       case 'healthShard': {
         if (st.has(ent.uid)) break;
-        const key = ent.kind === 'kineticShard' ? 'shard_kinetic' : 'shard_health';
+        const power = POWER_SHARDS[ent.kind];
+        const key = power ? SHARD_TEXTURE[power] : ent.kind === 'kineticShard' ? 'shard_kinetic' : 'shard_health';
         const p = this.pickups.create(cx, by - 20, key) as Tile;
         p.ent = ent;
         p.setDepth(52);
         p.refreshBody();
         this.tweens.add({ targets: p, y: p.y - 6, yoyo: true, repeat: -1, duration: 900, ease: 'Sine.inOut' });
-        const light = this.darkness.add({ x: cx, y: by - 20, radius: 110, color: ent.kind === 'kineticShard' ? 0x9b8cff : 0xff5a7a, glowAlpha: 0.45, flicker: 0.04 });
+        const color = power ? SHARD_COLOR[power] : ent.kind === 'kineticShard' ? 0x9b8cff : 0xff5a7a;
+        const light = this.darkness.add({ x: cx, y: by - 20, radius: 110, color, glowAlpha: 0.45, flicker: 0.04 });
         p.setData('light', light);
         break;
       }
@@ -345,8 +489,13 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     this.physics.add.collider(pb, this.gates);
     this.physics.add.collider(pb, this.barrels);
     this.physics.add.collider(pb, this.cracked, (_p, c) => {
-      if (this.player.isDashing) this.breakCracked(c as Tile);
+      if (this.player.isDashing || this.player.isTitan) this.breakCracked(c as Tile);
     });
+    this.physics.add.collider(pb, this.irons, (_p, c) => {
+      if (this.player.isTitan) this.breakIron(c as Tile);
+    });
+    this.physics.add.collider(pb, this.phantoms, undefined, () => session.astral.isActive('skylight') && this.time.now >= this.player.dropThroughUntil && this.player.arcade.velocity.y >= 0, this);
+    this.physics.add.overlap(pb, this.portals, () => this.usePortal());
     this.physics.add.overlap(pb, this.spikes, () => this.hazard());
     this.physics.add.overlap(pb, this.pickups, (_p, item) => this.collect(item as Tile));
     this.physics.add.overlap(pb, this.enemies, (_p, e) => this.touchEnemy(e as Enemy));
@@ -357,14 +506,35 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
       this.destroyProjectile(arrow);
     });
 
-    for (const g of [this.solids, this.resins, this.doors, this.gates, this.cracked, this.barrels]) {
-      this.physics.add.collider(this.enemies, g);
+    for (const g of [this.solids, this.resins, this.doors, this.gates, this.cracked, this.barrels, this.irons]) {
+      this.physics.add.collider(this.enemies, g, undefined, (e) => !(e instanceof Shade));
     }
     this.physics.add.collider(this.enemies, this.oneways, undefined, (e) => (e as Enemy).arcade.velocity.y >= 0);
 
-    for (const g of [this.solids, this.doors, this.gates, this.cracked]) {
+    for (const g of [this.solids, this.doors, this.gates, this.cracked, this.irons]) {
       this.physics.add.collider(this.fireballs, g, (f) => this.burst(f as Phaser.Physics.Arcade.Image));
       this.physics.add.collider(this.arrows, g, (a) => this.destroyProjectile(a as Phaser.Physics.Arcade.Image, true));
+      this.physics.add.collider(this.bolts, g, (b) => this.destroyProjectile(b as Phaser.Physics.Arcade.Image, true));
+    }
+    this.physics.add.overlap(this.fireballs, this.runeZones, (f, z) => {
+      this.answerRune((z as Phaser.GameObjects.Zone).getData('index') as number);
+      this.burst(f as Phaser.Physics.Arcade.Image);
+    });
+    this.physics.add.overlap(this.bolts, this.enemies, (b, e) => {
+      const en = e as Enemy;
+      const bolt = b as Phaser.Physics.Arcade.Image;
+      if (!bolt.active || en.dead || !en.vulnerable) return;
+      this.sparks(bolt.x, bolt.y, 0xa98cff, 8);
+      this.destroyProjectile(bolt);
+      if (en.damage(1, bolt.x)) this.killEnemy(en);
+    });
+    if (this.boss) {
+      const boss = this.boss;
+      if (boss.brain.spec.kind === 'warlord' || boss.brain.spec.kind === 'colossus') this.physics.add.collider(boss.hitbox, this.solids);
+      this.physics.add.overlap(pb, boss.hitbox, () => this.touchBoss());
+      this.physics.add.overlap(this.fireballs, boss.hitbox, (_b, f) => this.bossHit('fire', f as Phaser.Physics.Arcade.Image));
+      this.physics.add.overlap(this.bolts, boss.hitbox, (_b, f) => this.bossHit('shadow', f as Phaser.Physics.Arcade.Image));
+      if (boss instanceof Machine) this.physics.add.overlap(pb, boss.bulk, () => this.titanVsMachine(boss));
     }
     this.physics.add.collider(this.arrows, this.resins, (a) => this.destroyProjectile(a as Phaser.Physics.Arcade.Image, true));
     this.physics.add.overlap(this.fireballs, this.resins, (f, r) => {
@@ -379,6 +549,7 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
       }
     });
     this.physics.add.overlap(this.fireballs, this.enemies, (f, e) => this.fireballHitsEnemy(f as Phaser.Physics.Arcade.Image, e as Enemy));
+
     this.physics.add.overlap(this.fireballs, this.barrels, (f, b) => {
       this.igniteBarrel(b as Tile);
       this.burst(f as Phaser.Physics.Arcade.Image);
@@ -445,8 +616,10 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
         this.rays.push(ray);
       }
     } else {
-      const tint = mood === 'temple' ? 0xd9b98a : mood === 'dusk' ? 0xb8a0b0 : 0x6a6a8a;
-      this.fog = this.add.tileSprite(0, VIEW_H - 170, VIEW_W, 160, 'fog').setOrigin(0, 0).setScrollFactor(0).setDepth(22).setTint(tint).setAlpha(mood === 'temple' ? 0.35 : 0.5);
+      const tints: Record<string, number> = { temple: 0xd9b98a, dusk: 0xb8a0b0, sky: 0xbcd0ff, cave: 0x7a6ab8, forge: 0xff8a50 };
+      const tint = tints[mood] ?? 0x6a6a8a;
+      const alpha = mood === 'temple' ? 0.35 : mood === 'sky' ? 0.28 : mood === 'forge' ? 0.3 : 0.5;
+      this.fog = this.add.tileSprite(0, VIEW_H - 170, VIEW_W, 160, 'fog').setOrigin(0, 0).setScrollFactor(0).setDepth(22).setTint(tint).setAlpha(alpha);
     }
   }
 
@@ -481,12 +654,13 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     return { x: this.player.x, y: this.player.y };
   }
 
-  spawnArrow(x: number, y: number, vx: number, vy: number) {
-    const a = this.arrows.create(x, y, 'arrow') as Phaser.Physics.Arcade.Image;
+  spawnArrow(x: number, y: number, vx: number, vy: number, key = 'arrow') {
+    const a = this.arrows.create(x, y, key) as Phaser.Physics.Arcade.Image;
     a.setDepth(52);
     a.setVelocity(vx, vy);
     a.setRotation(Math.atan2(vy, vx));
-    (a.body as Phaser.Physics.Arcade.Body).setSize(14, 6);
+    if (key === 'arrow') (a.body as Phaser.Physics.Arcade.Body).setSize(14, 6);
+    else (a.body as Phaser.Physics.Arcade.Body).setCircle(8, 3, 3);
     a.setData('born', this.time.now);
     const l = this.darkness.add({ x, y, radius: 60, color: 0xff8a3a, follow: a, glowAlpha: 0.3 });
     a.setData('light', l);
@@ -515,10 +689,17 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     if (!this.transitioning) {
       this.player.update(input, dt, time);
       this.handleEnergy(input, time, dt);
+      this.handlePowers(input, dt);
     }
 
     // enemies
+    this.updateSkylight();
+    for (const c of this.enemies.getChildren()) if (c instanceof Shade) c.lit = this.isLit(c.x, c.y);
     this.enemies.getChildren().forEach((c) => (c as Enemy).think(dt));
+    if (this.boss && !this.boss.dead) this.boss.update(dt);
+    this.updateTwin(dt);
+    this.updatePlates();
+    this.checkPortalArm();
     this.cleanupProjectiles(time);
     this.updateFireSources(time);
     this.updatePuzzle(time);
@@ -689,6 +870,9 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     for (const a of this.arrows.getChildren() as Phaser.Physics.Arcade.Image[]) {
       if (time - (a.getData('born') as number) > 3500 || a.x < -40 || a.x > W + 40) this.destroyProjectile(a);
     }
+    for (const b of this.bolts.getChildren() as Phaser.Physics.Arcade.Image[]) {
+      if (time - (b.getData('born') as number) > 1300 || b.x < -40 || b.x > W + 40 || b.y < -40 || b.y > H + 40) this.destroyProjectile(b);
+    }
   }
 
   // ------------------------------------------------------------------ world interactions
@@ -707,10 +891,23 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
 
   private lightBrazier(idx: number) {
     if (!this.puzzle) return;
-    const solvedNow = this.puzzle.light(idx, this.time.now);
+    const res = this.puzzle.lightResult(idx, this.time.now);
+    if (res === 'wrong') {
+      // wrong order: every beacon goes out
+      audio.sfx('fizzle');
+      this.cameras.main.shake(200, 0.004);
+      this.braziers.forEach((b) => {
+        this.setBrazierLit(b, false);
+        this.puff(b.sprite.x, b.sprite.y - 12, 0x888888);
+      });
+      this.sparks(this.braziers[idx].sprite.x, this.braziers[idx].sprite.y - 10, 0x8888aa, 10);
+      bus.emit('ui:toast', { title: T.toast.orderWrong[0], body: T.toast.orderWrong[1] });
+      return;
+    }
+    if (res === 'ignored') return;
     this.setBrazierLit(this.braziers[idx], true);
     audio.sfx('light');
-    if (solvedNow) {
+    if (res === 'solved') {
       session.state.set(`${this.room.def.id}:solved`);
       this.time.delayedCall(450, () => this.openDoors());
     }
@@ -740,10 +937,10 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     });
   }
 
-  private openDoors() {
+  private openDoors(toast: Bi[] = T.toast.beacons) {
     this.cameras.main.shake(500, 0.004);
     audio.sfx('door');
-    bus.emit('ui:toast', { title: T.toast.beacons[0], body: T.toast.beacons[1] });
+    bus.emit('ui:toast', { title: toast[0], body: toast[1] });
     (this.doors.getChildren() as Tile[]).forEach((d, i) => {
       d.setTexture('door_on');
       this.time.delayedCall(200 + i * 120, () => {
@@ -814,6 +1011,22 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     });
   }
 
+  private breakIron(c: Tile) {
+    if (!c.active || c.getData('breaking')) return;
+    audio.sfx('break');
+    audio.sfx('explode');
+    this.cameras.main.shake(320, 0.012);
+    this.hitstop(80);
+    this.connected(this.irons, c).forEach((t) => {
+      t.setData('breaking', true);
+      session.state.set(t.ent!.uid);
+      this.blocked.delete(`${t.ent!.tx},${t.ent!.ty}`);
+      this.debris(t.x, t.y);
+      this.sparks(t.x, t.y, 0xffb347, 6);
+      t.destroy();
+    });
+  }
+
   private igniteBarrel(b: Tile) {
     if (!b.active || b.getData('fuse')) return;
     b.setData('fuse', true);
@@ -859,6 +1072,7 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
 
   private fireballHitsEnemy(f: Phaser.Physics.Arcade.Image, e: Enemy) {
     if (!f.active || e.dead) return;
+    if (!e.vulnerable) return; // unlit shades: fire passes straight through
     if (e instanceof Brute && e.shieldBlocks(f.x)) {
       audio.sfx('deflect');
       this.sparks(f.x, f.y, 0xddeeff, 10);
@@ -875,6 +1089,21 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
 
   private touchEnemy(e: Enemy) {
     if (e.dead || this.transitioning) return;
+    if (this.player.isTitan) {
+      // a giant shrugs bandits off
+      const last = (e.getData('titanHitAt') as number | undefined) ?? -9999;
+      if (this.time.now - last < 600) return;
+      e.setData('titanHitAt', this.time.now);
+      if (!e.vulnerable) return;
+      audio.sfx('hit');
+      this.hitstop(60);
+      this.cameras.main.shake(140, 0.007);
+      this.sparks(e.x, e.y - 10, 0xff9a4a, 14);
+      if (e instanceof Brute) e.stun();
+      if (e.damage(PW.titan.contactDamage, this.player.x)) this.killEnemy(e);
+      return;
+    }
+    if (e instanceof Shade && !e.lit && this.player.isDashing) return; // dash slips through darkness
     if (this.player.isDashing) {
       const dir = this.player.facing;
       this.player.cancelDash();
@@ -944,6 +1173,7 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     this.player.sprite.setTintFill(0xffffff);
     this.sparks(this.player.x, this.player.y, 0x9b8cff, 30);
     session.energy.clear();
+    session.astral.reset();
     this.emitCharge();
     this.time.delayedCall(450, () => {
       this.cameras.main.fadeOut(500, 0, 0, 0);
@@ -961,11 +1191,18 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     st.set(item.ent.uid);
     const light = item.getData('light') as LightSource | undefined;
     if (light) this.darkness.remove(light);
-    this.sparks(item.x, item.y, item.ent.kind === 'kineticShard' ? 0x9b8cff : 0xff5a7a, 24);
+    const pk = POWER_SHARDS[item.ent.kind];
+    this.sparks(item.x, item.y, pk ? SHARD_COLOR[pk] : item.ent.kind === 'kineticShard' ? 0x9b8cff : 0xff5a7a, 24);
     audio.sfx('pickup');
     this.hitstop(120);
     this.cameras.main.flash(200, 180, 160, 255, false);
-    if (item.ent.kind === 'kineticShard') {
+    const power = POWER_SHARDS[item.ent.kind];
+    if (power) {
+      st.powers[power] = true;
+      session.astral.grant(power);
+      bus.emit('ui:toast', { title: T.toast.powers[power][0], body: T.toast.powers[power][1] });
+      this.emitPowers();
+    } else if (item.ent.kind === 'kineticShard') {
       st.powers.dash = true;
       this.player.dashEnabled = true;
       bus.emit('ui:toast', { title: T.toast.kinetic[0], body: T.toast.kinetic[1] });
@@ -1014,20 +1251,21 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     }
   }
 
+  /** Gates open when the room's boss is beaten, or (no boss) when every enemy is down. They stay open. */
   private checkGate() {
-    if (this.gates.getLength() === 0 && !this.gateOpen) return;
-    if (!this.gateOpen && this.hadEnemies && this.enemies.getLength() === 0) {
-      this.gateOpen = true;
-      this.cameras.main.shake(600, 0.006);
-      audio.sfx('door');
-      bus.emit('ui:toast', { title: T.toast.gate[0], body: T.toast.gate[1] });
-      (this.gates.getChildren() as Tile[]).forEach((g, i) => {
-        (g.body as Phaser.Physics.Arcade.StaticBody).enable = false;
-        this.blocked.delete(`${g.ent!.tx},${g.ent!.ty}`);
-        this.tweens.add({ targets: g, y: g.y - 140, alpha: 0.2, delay: i * 60, duration: 900, ease: 'Quad.in', onComplete: () => g.destroy() });
-      });
-    }
-    if (this.gateOpen && this.player.x > this.room.width * TILE - 24) this.finish();
+    if (this.gateOpen || this.gates.getLength() === 0) return;
+    const clear = this.room.def.boss ? this.bossBeaten : this.hadEnemies && this.enemies.getLength() === 0;
+    if (!clear) return;
+    this.gateOpen = true;
+    session.state.set(`${this.room.def.id}:gate`);
+    this.cameras.main.shake(600, 0.006);
+    audio.sfx('door');
+    if (!this.room.def.boss) bus.emit('ui:toast', { title: T.toast.gate[0], body: T.toast.gate[1] });
+    (this.gates.getChildren() as Tile[]).forEach((g, i) => {
+      (g.body as Phaser.Physics.Arcade.StaticBody).enable = false;
+      this.blocked.delete(`${g.ent!.tx},${g.ent!.ty}`);
+      this.tweens.add({ targets: g, y: g.y - 140, alpha: 0.2, delay: i * 60, duration: 900, ease: 'Quad.in', onComplete: () => g.destroy() });
+    });
   }
 
   private finish() {
@@ -1111,6 +1349,377 @@ export class GameScene extends Phaser.Scene implements EnemyHost {
     const s = this.player.sprite;
     const g = this.add.image(s.x, s.y, 'hero', s.frame.name).setOrigin(0.5, 1).setRotation(s.rotation).setFlipX(s.flipX).setTint(0x9b8cff).setAlpha(0.55).setDepth(19).setBlendMode('ADD');
     this.tweens.add({ targets: g, alpha: 0, duration: 220, onComplete: () => g.destroy() });
+  }
+
+  // ------------------------------------------------------------------ astral powers
+
+  private handlePowers(input: ReturnType<InputManager['update']>, dt: number) {
+    const astral = session.astral;
+    for (const p of astral.update(dt)) this.removePower(p);
+    if (input.cyclePressed && astral.owned.length > 1) {
+      astral.cycle();
+      audio.sfx('deflect');
+      this.emitPowers();
+    }
+    if (input.powerPressed) {
+      const r = astral.activate();
+      if (!r || r.action === 'none') {
+        audio.sfx('fizzle');
+        this.puff(this.player.x, this.player.y - 6, 0x8f7dff, 4);
+      } else if (r.action === 'start') this.applyPower(r.kind, false);
+      else if (r.action === 'stop') this.removePower(r.kind);
+      else if (r.action === 'toggle') this.toggleTwin();
+      this.emitPowers();
+    }
+    if (this.time.now >= this.powersEmitAt && astral.owned.some((p) => astral.isActive(p) || astral.cooldownLeft(p) > 0)) {
+      this.powersEmitAt = this.time.now + 200;
+      this.emitPowers();
+    }
+  }
+
+  /** Turn a power's effect on (also used to carry a running power into a new room, `quiet`). */
+  private applyPower(p: PowerKind, quiet: boolean) {
+    const pl = this.player;
+    if (!quiet) audio.sfx(p === 'titan' ? 'explode' : 'absorb');
+    switch (p) {
+      case 'moon':
+        pl.gravityScale = PW.moon.gravityScale;
+        this.moonMotes = this.add.particles(0, 0, 'dot', {
+          follow: pl.body, lifespan: 900, speedY: { min: -30, max: 10 }, speedX: { min: -25, max: 25 },
+          scale: { start: 0.35, end: 0 }, tint: [0xdfe6ff, 0xb8c4ff, 0xffffff], blendMode: 'ADD', frequency: 45,
+        }).setDepth(52);
+        if (!quiet) this.sparks(pl.x, pl.y, 0xdfe6ff, 18);
+        break;
+      case 'skylight':
+        this.beams = PW.skylight.beamOffsets.map((offset) => {
+          const x = pl.x + offset;
+          const img = this.add.image(x, 0, 'beam').setOrigin(0.5, 0).setScrollFactor(1, 0).setDepth(54).setBlendMode(Phaser.BlendModes.ADD).setScale(1, (VIEW_H / 512) * 1.05).setAlpha(quiet ? 0.75 : 0);
+          if (!quiet) this.tweens.add({ targets: img, alpha: 0.75, duration: 300 });
+          const lights = [0.15, 0.5, 0.85].map((k) => this.darkness.add({ x, y: this.cameras.main.scrollY + VIEW_H * k, radius: 190, color: 0xfff1c8, glowAlpha: 0 }));
+          return { x, offset, img, lights };
+        });
+        this.applyAmbient();
+        break;
+      case 'shadow':
+        this.twin = new ShadowTwin(this, pl.x - pl.facing * 30, pl.arcade.bottom);
+        if (!quiet) this.puff(pl.x, pl.y, 0x4a2a8a, 8);
+        break;
+      case 'titan':
+        if (!pl.setTitan(true)) {
+          session.astral.stop('titan');
+          bus.emit('ui:toast', { title: T.toast.noRoom[0], body: T.toast.noRoom[1] });
+          return;
+        }
+        if (!quiet) {
+          this.cameras.main.shake(260, 0.01);
+          this.dust(pl.x, pl.arcade.bottom, 12);
+        }
+        break;
+    }
+  }
+
+  private removePower(p: PowerKind) {
+    const pl = this.player;
+    switch (p) {
+      case 'moon':
+        pl.gravityScale = 1;
+        this.moonMotes?.stop();
+        this.moonMotes = null;
+        break;
+      case 'skylight':
+        this.beams.forEach((b) => {
+          b.lights.forEach((l) => this.darkness.remove(l));
+          this.tweens.add({ targets: b.img, alpha: 0, duration: 300, onComplete: () => b.img.destroy() });
+        });
+        this.beams = [];
+        this.applyAmbient();
+        break;
+      case 'shadow':
+        if (this.twin) this.puff(this.twin.x, this.twin.centerY, 0x4a2a8a, 8);
+        this.twin?.destroy();
+        this.twin = null;
+        break;
+      case 'titan':
+        if (pl.isTitan) pl.setTitan(false);
+        break;
+    }
+    this.emitPowers();
+  }
+
+  private toggleTwin() {
+    const t = this.twin;
+    if (!t) return;
+    if (t.planted) {
+      t.follow();
+      audio.sfx('siphon');
+      return;
+    }
+    // leave the shadow standing on the ground under the hero
+    const feet = this.groundBelow(this.player.x, this.player.arcade.bottom - 4);
+    t.plant(this.player.x, feet);
+    audio.sfx('checkpoint');
+    this.puff(this.player.x, feet - 10, 0x4a2a8a, 6);
+  }
+
+  /** Top of the first floor (solid or plank) at or below y. */
+  private groundBelow(x: number, y: number) {
+    const tx = Math.floor(x / TILE);
+    for (let ty = Math.floor(y / TILE); ty < this.room.height; ty++) {
+      const t = tileAt(this.room, tx, ty);
+      if (t === SOLID || t === ONEWAY || this.blocked.has(`${tx},${ty}`)) return ty * TILE;
+    }
+    return y;
+  }
+
+  private applyAmbient() {
+    const pal = PALETTES[this.room.def.mood];
+    const base = this.roomDark ? 0.93 : pal.ambientAlpha;
+    this.darkness.setAmbient(this.roomDark ? 0x010006 : pal.ambient, session.astral.isActive('skylight') ? base * 0.3 : base);
+  }
+
+  private updateSkylight() {
+    const active = session.astral.isActive('skylight');
+    const cam = this.cameras.main;
+    for (const b of this.beams) {
+      b.x += (this.player.x + b.offset - b.x) * 0.04;
+      b.img.x = b.x;
+      b.lights.forEach((l, i) => {
+        l.x = b.x;
+        l.y = cam.scrollY + VIEW_H * [0.15, 0.5, 0.85][i];
+      });
+    }
+    for (const img of this.phantomImgs) img.setAlpha(active ? 0.95 : 0.12 + Math.sin(this.time.now * 0.003 + img.x * 0.05) * 0.04);
+  }
+
+  /** Inside a Skylight beam? */
+  isLit(x: number, _y: number) {
+    if (!session.astral.isActive('skylight')) return false;
+    return this.beams.some((b) => Math.abs(b.x - x) < PW.skylight.beamHalfWidth);
+  }
+
+  private updateTwin(dt: number) {
+    const t = this.twin;
+    if (!t) return;
+    if (!t.update(dt, this.player)) return;
+    // shoot the nearest enemy (or boss) in range
+    let best: { x: number; y: number } | null = null;
+    let bestD: number = PW.shadow.range;
+    const consider = (x: number, y: number) => {
+      const d = Phaser.Math.Distance.Between(t.x, t.centerY, x, y);
+      if (d < bestD) {
+        bestD = d;
+        best = { x, y };
+      }
+    };
+    for (const e of this.enemies.getChildren() as Enemy[]) if (!e.dead && e.vulnerable) consider(e.x, e.y);
+    if (this.boss && !this.boss.dead) consider(this.boss.x, this.boss.y);
+    if (!best) {
+      t.resetBolt(200);
+      return;
+    }
+    const target = best as { x: number; y: number };
+    const a = Math.atan2(target.y - t.centerY, target.x - t.x);
+    const bolt = this.bolts.create(t.x + Math.cos(a) * 14, t.centerY + Math.sin(a) * 14, 'shadowbolt') as Phaser.Physics.Arcade.Image;
+    bolt.setDepth(52).setBlendMode(Phaser.BlendModes.ADD);
+    bolt.setVelocity(Math.cos(a) * PW.shadow.boltSpeed, Math.sin(a) * PW.shadow.boltSpeed);
+    bolt.setData('born', this.time.now);
+    (bolt.body as Phaser.Physics.Arcade.Body).setCircle(6, 3, 3);
+    const l = this.darkness.add({ x: bolt.x, y: bolt.y, radius: 60, color: 0xa98cff, follow: bolt, glowAlpha: 0.3 });
+    bolt.setData('light', l);
+    audio.sfx('arrow');
+    t.resetBolt(PW.shadow.boltEveryMs);
+  }
+
+  // ------------------------------------------------------------------ riddles, plates, portals
+
+  private answerRune(index: number) {
+    const quiz = this.room.def.quiz;
+    const id = this.room.def.id;
+    if (!quiz || session.state.has(`${id}:solved`) || this.time.now < this.quizCooldownUntil) return;
+    this.quizCooldownUntil = this.time.now + 900;
+    const rune = this.runes.find((r) => r.index === index);
+    if (!rune) return;
+    if (index === quiz.correct) {
+      session.state.set(`${id}:solved`);
+      rune.img.setTexture('rune_on');
+      audio.sfx('light');
+      this.sparks(rune.img.x, rune.img.y, 0xffe39a, 24);
+      this.darkness.add({ x: rune.img.x, y: rune.img.y, radius: 160, color: 0xffd27a, glowAlpha: 0.45 });
+      this.time.delayedCall(450, () => this.openDoors(T.toast.quizRight));
+      session.save();
+    } else {
+      rune.img.setTexture('rune_wrong');
+      this.time.delayedCall(700, () => rune.img.active && rune.img.setTexture('rune'));
+      // the rune bites back: a bolt of light to the hero
+      const g = this.add.graphics().setDepth(53);
+      g.lineStyle(3, 0xff6a6a, 0.9);
+      g.lineBetween(rune.img.x, rune.img.y - 10, this.player.x, this.player.y - 6);
+      this.tweens.add({ targets: g, alpha: 0, duration: 250, onComplete: () => g.destroy() });
+      bus.emit('ui:toast', { title: T.toast.quizWrong[0], body: T.toast.quizWrong[1] });
+      if (!this.player.isInvulnerable) this.hurtPlayer(TUNING.quiz.wrongDamage, rune.img.x);
+    }
+  }
+
+  private updatePlates() {
+    if (this.plates.length === 0) return;
+    const id = this.room.def.id;
+    if (session.state.has(`${id}:solved`)) return;
+    const pb = this.player.arcade;
+    const t = this.twin;
+    for (const p of this.plates) {
+      const byHero = this.player.grounded && Math.abs(this.player.x - p.x) < 22 && Math.abs(pb.bottom - p.top) < 8;
+      const byTwin = !!t && t.planted && Math.abs(t.x - p.x) < 22 && Math.abs(t.feetY - p.top) < 8;
+      const pressed = byHero || byTwin;
+      if (pressed !== p.pressed) {
+        p.pressed = pressed;
+        p.img.setTexture(pressed ? 'plate_on' : 'plate');
+        audio.sfx(pressed ? 'land' : 'fizzle');
+      }
+    }
+    if (this.plates.every((p) => p.pressed)) {
+      session.state.set(`${id}:solved`);
+      this.plates.forEach((p) => this.sparks(p.x, p.top - 6, 0xb49cff, 14));
+      this.time.delayedCall(350, () => this.openDoors(T.toast.plates));
+      session.save();
+    }
+  }
+
+  private checkPortalArm() {
+    if (!this.portalArmed && !this.physics.overlap(this.player.body, this.portals)) this.portalArmed = true;
+  }
+
+  private usePortal() {
+    if (!this.portalArmed || this.transitioning || this.ended) return;
+    const def = this.room.def.portal;
+    if (!def) return;
+    this.transitioning = true;
+    this.player.frozen = true;
+    audio.sfx('pickup');
+    this.cameras.main.flash(250, 180, 160, 255, false);
+    let dest: { room: string; tx: number; ty: number };
+    let tunnel: string | null = null;
+    if ('tunnel' in def) {
+      const t = TUNNELS.find((x) => x.id === def.tunnel)!;
+      dest = t.exit;
+      if (!session.state.has(`tunnel:${t.id}:done`)) tunnel = t.id;
+    } else dest = def;
+    this.cameras.main.fadeOut(450, 20, 10, 40);
+    this.cameras.main.once('camerafadeoutcomplete', () => {
+      if (tunnel) this.scene.start('Tunnel', { tunnel });
+      else this.scene.restart({ room: dest.room, x: dest.tx * TILE + TILE / 2, y: dest.ty * TILE + TILE - 20, mode: 'start' } satisfies GameSceneData);
+    });
+  }
+
+  // ------------------------------------------------------------------ bosses
+
+  private touchBoss() {
+    const boss = this.boss;
+    if (!boss || boss.dead || this.transitioning) return;
+    const pl = this.player;
+    if (pl.isDashing) {
+      const dir = pl.facing;
+      pl.cancelDash();
+      pl.arcade.setVelocity(-dir * 260, -280);
+      pl.grantInvuln(450);
+      this.hitstop(70);
+      this.cameras.main.shake(160, 0.007);
+      this.bossDamaged(boss.hit('dash', pl.x), pl.x, pl.y);
+      return;
+    }
+    if (pl.isTitan) {
+      if (this.time.now - this.titanHitAt < 800) return;
+      this.titanHitAt = this.time.now;
+      pl.arcade.setVelocityX(pl.x < boss.x ? -260 : 260);
+      this.cameras.main.shake(200, 0.01);
+      this.bossDamaged(boss.hit('titan', pl.x), pl.x, pl.y);
+      return;
+    }
+    if (boss.harmful && !pl.isInvulnerable) this.hurtPlayer(1, boss.x);
+  }
+
+  private titanVsMachine(m: Machine) {
+    if (!this.player.isTitan || m.dead || this.time.now - this.titanHitAt < 800) return;
+    this.titanHitAt = this.time.now;
+    this.player.arcade.setVelocityX(-280);
+    if (m.armored) m.forceState('exposed');
+    this.bossDamaged(m.hit('titan', this.player.x), this.player.x + 30, this.player.y);
+  }
+
+  private bossHit(source: 'fire' | 'shadow', p: Phaser.Physics.Arcade.Image) {
+    const boss = this.boss;
+    if (!boss || boss.dead || !p.active) return;
+    const dmg = boss.hit(source, p.x);
+    if (source === 'fire') this.burst(p);
+    else this.destroyProjectile(p, true);
+    this.bossDamaged(dmg, p.x, p.y);
+  }
+
+  private bossDamaged(dmg: number, x: number, y: number) {
+    const boss = this.boss!;
+    if (dmg <= 0) {
+      audio.sfx('deflect');
+      this.sparks(x, y, 0xddeeff, 10);
+      return;
+    }
+    audio.sfx('hit');
+    this.hitstop(50);
+    this.sparks(x, y, 0xffb347, 10 + dmg * 6);
+    bus.emit('hud:boss', { name: boss.brain.spec.name, hp: boss.brain.hp, maxHp: boss.brain.maxHp });
+    if (boss.dead) this.bossDefeated();
+  }
+
+  private bossDefeated() {
+    const boss = this.boss!;
+    const st = session.state;
+    this.bossBeaten = true;
+    st.set(`${this.room.def.id}:boss`);
+    audio.sfx('explode');
+    this.cameras.main.shake(900, 0.014);
+    this.cameras.main.flash(300, 255, 230, 200, false);
+    for (let i = 0; i < 5; i++) this.time.delayedCall(i * 160, () => this.sparks(boss.x + Phaser.Math.Between(-50, 50), boss.y + Phaser.Math.Between(-50, 50), 0xffb347, 24));
+    boss.die();
+    for (const e of [...this.enemies.getChildren()] as Enemy[]) if (e instanceof Shade) this.killEnemy(e);
+    bus.emit('hud:boss', null);
+    const name = boss.brain.spec.name;
+    bus.emit('ui:toast', { title: { en: `${name.en} ${T.toast.boss[0].en}`, he: `${name.he} ${T.toast.boss[0].he}` }, body: T.toast.boss[1] });
+    if (this.roomDark) {
+      this.roomDark = false;
+      this.applyAmbient();
+    }
+    session.save();
+    if (this.room.def.finale) this.time.delayedCall(2600, () => this.finish());
+  }
+
+  spawnShade(x: number, y: number) {
+    const sh = new Shade(this, x, y, this);
+    this.enemies.add(sh);
+    sh.arcade.setAllowGravity(false);
+    this.puff(x, y, 0x2a1050, 8);
+  }
+
+  shake(ms: number, intensity: number) {
+    this.cameras.main.shake(ms, intensity);
+  }
+
+  setRoomDark(dark: boolean) {
+    this.roomDark = dark;
+    this.applyAmbient();
+  }
+
+  hurtArea(x: number, y: number, w: number, h: number, fromX: number) {
+    const b = this.player.arcade;
+    if (this.player.isInvulnerable || this.transitioning) return;
+    if (b.right > x && b.left < x + w && b.bottom > y && b.top < y + h) this.hurtPlayer(1, fromX);
+  }
+
+  private emitPowers() {
+    const a = session.astral;
+    bus.emit('hud:powers', {
+      owned: [...a.owned],
+      selected: a.selected,
+      active: a.owned.filter((p) => a.isActive(p)),
+      cooling: a.owned.filter((p) => a.cooldownLeft(p) > 0),
+    });
   }
 
   // ------------------------------------------------------------------ fx

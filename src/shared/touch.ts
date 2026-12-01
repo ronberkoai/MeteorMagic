@@ -1,9 +1,9 @@
 /** On-screen touch controls write here; InputManager ORs it with keyboard and gamepad. */
-export type TouchAction = 'left' | 'right' | 'up' | 'down' | 'jump' | 'siphon' | 'release' | 'dash' | 'pause';
+export type TouchAction = 'left' | 'right' | 'up' | 'down' | 'jump' | 'siphon' | 'release' | 'dash' | 'pause' | 'power' | 'cycle';
 
 export const touch: Record<TouchAction, boolean> = {
   left: false, right: false, up: false, down: false,
-  jump: false, siphon: false, release: false, dash: false, pause: false,
+  jump: false, siphon: false, release: false, dash: false, pause: false, power: false, cycle: false,
 };
 
 export function clearTouch() {
